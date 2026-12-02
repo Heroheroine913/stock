@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Scanner</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:480px}
+  h2{margin:0 0 8px} label{display:block;font-size:13px;color:#555;margin-top:10px}
+  input{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px}
+  .row{display:flex;gap:8px;margin-top:12px}
+  button{flex:1;font-size:18px;padding:14px;border:0;border-radius:8px;color:#fff;background:#333}
+  #inBtn{background:#1a7f37} #outBtn{background:#c62828}
+  #reader{width:100%;margin-top:10px}
+  #info{margin-top:14px;padding:12px;border-radius:8px;background:#f2f2f2;min-height:48px}
+  .ok{background:#e6f4ea!important}.bad{background:#fdecea!important}.low{background:#fff4e0!important}
+  details{margin-top:14px;font-size:14px}
+</style>
+</head>
+<body>
+<h2>Stock Scanner</h2>
+<details id="cfg"><summary>Settings (first time only)</summary>
+  <label>Apps Script web app URL</label><input id="url">
+  <label>Secret key</label><input id="key" type="password">
+  <label>Your name</label><input id="person">
+  <div class="row"><button onclick="saveCfg()">Save</button></div>
+</details>
+<div class="row"><button onclick="startCam()">📷 Scan with camera</button></div>
+<div class="row"><button onclick="$('photo').click()">🖼 Photo of barcode</button></div>
+<input id="photo" type="file" accept="image/*" capture="environment" style="display:none" onchange="photoScan(event)">
+<div id="reader"></div>
+<label>Barcode</label><input id="code" inputmode="numeric" autocomplete="off">
+<label>Quantity</label><input id="qty" type="number" value="1" min="1">
+<div class="row"><button id="inBtn" onclick="go('IN')">IN +</button><button id="outBtn" onclick="go('OUT')">OUT &minus;</button></div>
+<div id="info">Scan a barcode to begin.</div>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+['url','key','person'].forEach(k => $(k).value = get(k));
+if (!get('url')) $('cfg').open = true;
+function saveCfg() {
+  ['url','key','person'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
+  $('cfg').open = false; show('Saved', 'ok');
+}
+function show(t, c) { $('info').textContent = t; $('info').className = c || ''; }
+async function api(body) {
+  body.key = get('key');
+  const r = await fetch(get('url'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
+  return r.json();
+}
+let cam;
+async function onCode(txt) {
+  $('code').value = txt;
+  try {
+    const r = await api({ action: 'lookup', barcode: txt });
+    show(r.ok ? r.style + ' / ' + r.size + ' / ' + r.color + ' — stock: ' + r.stock : r.msg, r.ok ? '' : 'bad');
+  } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
+}
+function startCam() {
+  if (typeof Html5Qrcode === 'undefined') return show('Scanner library did not load. Check internet, or use the Photo button.', 'bad');
+  if (!window.isSecureContext) return show('Page must open with https:// for camera. Use the Photo button.', 'bad');
+  try {
+    cam = new Html5Qrcode('reader');
+    cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, async txt => {
+      await cam.stop(); $('reader').innerHTML = ''; onCode(txt);
+    }).catch(e => show('Camera error: ' + (e && e.message ? e.message : e) + ' — allow camera in browser settings, or use the Photo button.', 'bad'));
+  } catch (e) { show('Camera error: ' + e.message, 'bad'); }
+}
+async function photoScan(ev) {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const h = new Html5Qrcode('reader');
+    const txt = await h.scanFile(f, false);
+    onCode(txt);
+  } catch (e) { show('Could not read barcode. Retake closer, flat and well lit.', 'bad'); }
+  ev.target.value = '';
+}
+async function go(type) {
+  const code = $('code').value.trim();
+  if (!code) return show('Scan a barcode first', 'bad');
+  if (!get('person')) return show('Open Settings and enter your name', 'bad');
+  show('Saving...');
+  try {
+    const r = await api({ action: 'scan', barcode: code, type, qty: $('qty').value, person: get('person') });
+    if (!r.ok) return show(r.msg, 'bad');
+    show(r.msg + ' — ' + r.item + ' — stock now ' + r.stock + (r.low ? ' ⚠ LOW STOCK' : ''), r.low ? 'low' : 'ok');
+    $('code').value = ''; $('qty').value = 1;
+  } catch (e) { show('Network error', 'bad'); }
+}
+</script>
+</body>
+</html>
