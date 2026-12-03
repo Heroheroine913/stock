@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock Scanner</title>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:16px;max-width:480px}
+  h2{margin:0 0 8px} label{display:block;font-size:13px;color:#555;margin-top:10px}
+  input,select{width:100%;box-sizing:border-box;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff}
+  .row{display:flex;gap:8px;margin-top:12px}
+  button{flex:1;font-size:18px;padding:14px;border:0;border-radius:8px;color:#fff;background:#333}
+  #inBtn{background:#1a7f37} #outBtn{background:#c62828} .blue{background:#1565c0}
+  #reader{width:100%;margin-top:10px}
+  #info{margin-top:14px;padding:12px;border-radius:8px;background:#f2f2f2;min-height:48px}
+  .ok{background:#e6f4ea!important}.bad{background:#fdecea!important}.low{background:#fff4e0!important}
+  details{margin-top:14px;font-size:14px}
+  details summary{font-size:16px;font-weight:600}
+
+  /* ---------- label pages (screen: hidden) ---------- */
+  #labels{display:none}
+  .pg{position:relative;overflow:hidden;page-break-after:always;break-after:page}
+  .sheet{position:absolute;left:0;top:0;width:4in;height:2in;display:flex;transform-origin:0 0}
+  .lbl{width:2in;height:2in;box-sizing:border-box;padding:.05in;font-family:Arial,Helvetica,sans-serif;color:#000}
+  .lbl.empty{visibility:hidden}
+  .frame{width:100%;height:100%;box-sizing:border-box;border:2.5px solid #000;border-radius:.1in;
+         padding:.04in .08in;display:flex;flex-direction:column;overflow:hidden}
+  .brand{text-align:center;font-weight:900;font-size:13pt;line-height:1.1;padding-bottom:.03in;
+         border-bottom:1.5px solid #000;white-space:nowrap;overflow:hidden}
+  .bc{flex:0 0 auto;padding:.03in 0;border-bottom:1.5px solid #000;text-align:center}
+  .bc svg{width:100%;height:.5in;display:block}
+  .f{display:flex;align-items:flex-end;margin-top:.03in;font-weight:900;font-size:9pt}
+  .f span.k{white-space:nowrap;margin-right:.08in}
+  .f span.v{flex:1;border-bottom:1.2px solid #000;font-weight:700;font-size:9.5pt;text-align:center;
+            min-height:.15in;line-height:.15in;overflow:hidden;white-space:nowrap}
+  .note{margin-left:.55in;font-size:6pt;margin-top:.01in}
+
+  @media print{
+    html,body{margin:0;padding:0;max-width:none}
+    body>*:not(#labels){display:none!important}
+    #labels{display:block}
+  }
+</style>
+<style id="pgsize"></style>
+</head>
+<body>
+<h2>Stock Scanner</h2>
+<details id="cfg"><summary>Settings (first time only)</summary>
+  <label>Apps Script web app URL</label><input id="url">
+  <label>Secret key</label><input id="key" type="password">
+  <label>Your name</label><input id="person">
+  <label>Label rotation (change if labels print sideways)</label>
+  <select id="rot">
+    <option value="0">0° (normal)</option>
+    <option value="90">90°</option>
+    <option value="180">180°</option>
+    <option value="270">270°</option>
+  </select>
+  <div class="row"><button onclick="saveCfg()">Save</button></div>
+</details>
+
+<details id="addBox"><summary>➕ Add new item + print label</summary>
+  <label>Style / item name (printed as ARTICLE)</label><input id="nStyle" autocomplete="off">
+  <label>Size</label><input id="nSize" autocomplete="off">
+  <label>Color</label><input id="nColor" autocomplete="off">
+  <label>MRP (incl. taxes) ₹</label><input id="nMrp" type="number" inputmode="decimal" min="0">
+  <label>Opening stock (qty)</label><input id="nQty" type="number" inputmode="numeric" min="0" value="0">
+  <label>Low-stock alert at (optional)</label><input id="nMin" type="number" inputmode="numeric" min="0" value="0">
+  <label>Number of labels to print</label><input id="nLabels" type="number" inputmode="numeric" min="1" value="2">
+  <div class="row"><button class="blue" onclick="createItem()">Save item &amp; print label</button></div>
+</details>
+
+<div class="row"><button onclick="startCam()">📷 Scan with camera</button></div>
+<div class="row"><button onclick="$('photo').click()">🖼 Photo of barcode</button></div>
+<input id="photo" type="file" accept="image/*" capture="environment" style="display:none" onchange="photoScan(event)">
+<div id="reader"></div>
+<label>Barcode</label><input id="code" inputmode="numeric" autocomplete="off">
+<label>Quantity</label><input id="qty" type="number" value="1" min="1">
+<div class="row"><button id="inBtn" onclick="go('IN')">IN +</button><button id="outBtn" onclick="go('OUT')">OUT &minus;</button></div>
+<div class="row"><button class="blue" onclick="reprint()">🖨 Reprint label (uses Quantity as number of labels)</button></div>
+<div id="info">Scan a barcode to begin.</div>
+<div id="labels"></div>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script>
+const BRAND = 'LIITTLE BOLD';   // change the brand text here
+const $ = id => document.getElementById(id);
+const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+['url','key','person'].forEach(k => $(k).value = get(k));
+$('rot').value = get('rot') || '0';
+if (!get('url')) $('cfg').open = true;
+function saveCfg() {
+  ['url','key','person','rot'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
+  $('cfg').open = false; show('Saved', 'ok');
+}
+function show(t, c) { $('info').textContent = t; $('info').className = c || ''; }
+async function api(body) {
+  body.key = get('key');
+  const r = await fetch(get('url'), { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) });
+  return r.json();
+}
+
+/* ---------- label printing: 2in x 2in labels, 2 per row on a 4in roll ---------- */
+function makeLabel(item) {
+  const d = document.createElement('div'); d.className = 'lbl';
+  const fr = document.createElement('div'); fr.className = 'frame';
+  const br = document.createElement('div'); br.className = 'brand'; br.textContent = BRAND;
+  const bc = document.createElement('div'); bc.className = 'bc';
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  JsBarcode(svg, String(item.barcode), { format: 'CODE128', width: 2, height: 60, displayValue: true, fontSize: 18, fontOptions: 'bold', textMargin: 2, margin: 0 });
+  const w = parseFloat(svg.getAttribute('width')), h = parseFloat(svg.getAttribute('height'));
+  svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+  svg.removeAttribute('width'); svg.removeAttribute('height');
+  svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  bc.appendChild(svg);
+  fr.append(br, bc);
+  const field = (k, v) => {
+    const f = document.createElement('div'); f.className = 'f';
+    const a = document.createElement('span'); a.className = 'k'; a.textContent = k;
+    const b = document.createElement('span'); b.className = 'v'; b.textContent = v || '';
+    f.append(a, b); return f;
+  };
+  const art = field('ARTICLE', item.style);
+  const L = String(item.style || '').length;
+  art.querySelector('.v').style.fontSize = (L <= 12 ? 9.5 : L <= 18 ? 8 : L <= 26 ? 6.5 : 5.5) + 'pt';
+  fr.append(art, field('SIZE', item.size), field('COLOUR', item.color), field('MRP', item.mrp ? '₹ ' + item.mrp : ''));
+  const n = document.createElement('div'); n.className = 'note'; n.textContent = '(Incl. of all taxes)';
+  fr.appendChild(n);
+  d.appendChild(fr);
+  return d;
+}
+function printLabels(item, copies) {
+  if (typeof JsBarcode === 'undefined') return show('Barcode library did not load. Check internet.', 'bad');
+  const rot = Number(get('rot')) || 0;
+  const sideways = (rot === 90 || rot === 270);
+  const pw = sideways ? 2 : 4, ph = sideways ? 4 : 2;
+  const tf = { 0: 'none', 90: 'translateX(2in) rotate(90deg)', 180: 'translate(4in,2in) rotate(180deg)', 270: 'translateY(4in) rotate(-90deg)' }[rot] || 'none';
+  $('pgsize').textContent = '@page{size:' + pw + 'in ' + ph + 'in;margin:0}';
+  const box = $('labels'); box.innerHTML = '';
+  copies = Math.max(1, Math.min(200, Number(copies) || 1));
+  for (let i = 0; i < copies; i += 2) {
+    const pg = document.createElement('div'); pg.className = 'pg';
+    pg.style.width = pw + 'in'; pg.style.height = ph + 'in';
+    const sheet = document.createElement('div'); sheet.className = 'sheet';
+    sheet.style.transform = tf;
+    sheet.appendChild(makeLabel(item));
+    if (i + 1 < copies) sheet.appendChild(makeLabel(item));
+    else { const e = document.createElement('div'); e.className = 'lbl empty'; sheet.appendChild(e); }
+    pg.appendChild(sheet);
+    box.appendChild(pg);
+  }
+  setTimeout(() => window.print(), 400);
+}
+
+async function createItem() {
+  if (!get('person')) return show('Open Settings and enter your name', 'bad');
+  const body = {
+    action: 'create', person: get('person'),
+    style: $('nStyle').value, size: $('nSize').value, color: $('nColor').value,
+    mrp: $('nMrp').value, qty: $('nQty').value, min: $('nMin').value
+  };
+  show('Saving item...');
+  try {
+    const r = await api(body);
+    if (!r.ok) return show(r.msg, 'bad');
+    show('Item created — barcode ' + r.barcode + ' — opening stock ' + r.stock, 'ok');
+    printLabels(r, $('nLabels').value);
+    ['nStyle','nSize','nColor','nMrp'].forEach(k => $(k).value = '');
+    $('nQty').value = 0; $('nMin').value = 0; $('nLabels').value = 2;
+  } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
+}
+
+async function reprint() {
+  const code = $('code').value.trim();
+  if (!code) return show('Scan or type a barcode first', 'bad');
+  try {
+    const r = await api({ action: 'lookup', barcode: code });
+    if (!r.ok) return show(r.msg, 'bad');
+    if (!r.mrp) return show('This item has no MRP saved yet. Type the MRP in the Products sheet (column G).', 'bad');
+    printLabels({ barcode: code, style: r.style, size: r.size, color: r.color, mrp: r.mrp }, $('qty').value);
+  } catch (e) { show('Network error', 'bad'); }
+}
+
+/* ---------- scanning ---------- */
+let cam;
+async function onCode(txt) {
+  $('code').value = txt;
+  try {
+    const r = await api({ action: 'lookup', barcode: txt });
+    show(r.ok ? r.style + ' / ' + r.size + ' / ' + r.color + ' — stock: ' + r.stock : r.msg, r.ok ? '' : 'bad');
+  } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
+}
+function startCam() {
+  if (typeof Html5Qrcode === 'undefined') return show('Scanner library did not load. Check internet, or use the Photo button.', 'bad');
+  if (!window.isSecureContext) return show('Page must open with https:// for camera. Use the Photo button.', 'bad');
+  try {
+    cam = new Html5Qrcode('reader');
+    cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, async txt => {
+      await cam.stop(); $('reader').innerHTML = ''; onCode(txt);
+    }).catch(e => show('Camera error: ' + (e && e.message ? e.message : e) + ' — allow camera in browser settings, or use the Photo button.', 'bad'));
+  } catch (e) { show('Camera error: ' + e.message, 'bad'); }
+}
+async function photoScan(ev) {
+  const f = ev.target.files[0]; if (!f) return;
+  try {
+    const h = new Html5Qrcode('reader');
+    const txt = await h.scanFile(f, false);
+    onCode(txt);
+  } catch (e) { show('Could not read barcode. Retake closer, flat and well lit.', 'bad'); }
+  ev.target.value = '';
+}
+async function go(type) {
+  const code = $('code').value.trim();
+  if (!code) return show('Scan a barcode first', 'bad');
+  if (!get('person')) return show('Open Settings and enter your name', 'bad');
+  show('Saving...');
+  try {
+    const r = await api({ action: 'scan', barcode: code, type, qty: $('qty').value, person: get('person') });
+    if (!r.ok) return show(r.msg, 'bad');
+    show(r.msg + ' — ' + r.item + ' — stock now ' + r.stock + (r.low ? ' ⚠ LOW STOCK' : ''), r.low ? 'low' : 'ok');
+    $('code').value = ''; $('qty').value = 1;
+  } catch (e) { show('Network error', 'bad'); }
+}
+</script>
+</body>
+</html>
