@@ -172,12 +172,25 @@ async function onCode(txt) {
     show(r.ok ? r.style + ' / ' + r.size + ' / ' + r.color + ' — stock: ' + r.stock : r.msg, r.ok ? '' : 'bad');
   } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
 }
+function scanCfg() {
+  if (typeof Html5QrcodeSupportedFormats === 'undefined') return { verbose: false };
+  return {
+    formatsToSupport: [Html5QrcodeSupportedFormats.CODE_128],
+    experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+    verbose: false
+  };
+}
 function startCam() {
   if (typeof Html5Qrcode === 'undefined') return show('Scanner library did not load. Check internet, or use the Photo button.', 'bad');
   if (!window.isSecureContext) return show('Page must open with https:// for camera. Use the Photo button.', 'bad');
   try {
-    cam = new Html5Qrcode('reader');
-    cam.start({ facingMode: 'environment' }, { fps: 10, qrbox: { width: 260, height: 160 } }, async txt => {
+    cam = new Html5Qrcode('reader', scanCfg());
+    cam.start({ facingMode: 'environment' }, {
+      fps: 25,
+      disableFlip: true,
+      qrbox: (vw, vh) => ({ width: Math.floor(vw * 0.9), height: Math.floor(Math.min(vh * 0.5, 170)) }),
+      videoConstraints: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+    }, async txt => {
       await cam.stop(); $('reader').innerHTML = ''; onCode(txt);
     }).catch(e => show('Camera error: ' + (e && e.message ? e.message : e) + ' — allow camera in browser settings, or use the Photo button.', 'bad'));
   } catch (e) { show('Camera error: ' + e.message, 'bad'); }
@@ -185,7 +198,7 @@ function startCam() {
 async function photoScan(ev) {
   const f = ev.target.files[0]; if (!f) return;
   try {
-    const h = new Html5Qrcode('reader');
+    const h = new Html5Qrcode('reader', scanCfg());
     const txt = await h.scanFile(f, false);
     onCode(txt);
   } catch (e) { show('Could not read barcode. Retake closer, flat and well lit.', 'bad'); }
