@@ -19,28 +19,29 @@
 
   /* ---------- label sheet (screen: hidden) ---------- */
   #labels{display:none}
-  .sheet{width:4in;height:2in;display:flex;overflow:hidden;page-break-after:always;break-after:page}
+  .pg{position:relative;overflow:hidden;page-break-after:always;break-after:page}
+  .sheet{position:absolute;left:0;top:0;width:4in;height:2in;display:flex;transform-origin:0 0}
   .lbl{width:2in;height:2in;box-sizing:border-box;padding:.05in;font-family:Arial,Helvetica,sans-serif;color:#000}
   .lbl.empty{visibility:hidden}
   .frame{width:100%;height:100%;box-sizing:border-box;border:2.5px solid #000;border-radius:.1in;
          padding:.04in .08in;display:flex;flex-direction:column;overflow:hidden}
-  .brand{text-align:center;font-weight:900;font-size:13pt;line-height:1.1;padding-bottom:.03in;
+  .brand{text-align:center;font-weight:900;font-size:12pt;line-height:1.1;padding-bottom:.02in;
          border-bottom:1.5px solid #000;white-space:nowrap;overflow:hidden}
   .bc{flex:0 0 auto;padding:.03in 0;border-bottom:1.5px solid #000;text-align:center}
-  .bc svg{width:100%;height:.5in;display:block}
-  .f{display:flex;align-items:flex-end;margin-top:.03in;font-weight:900;font-size:9pt}
+  .bc svg{display:block;margin:0 auto}
+  .f{display:flex;align-items:flex-end;margin-top:.02in;font-weight:900;font-size:8.5pt}
   .f span.k{white-space:nowrap;margin-right:.08in}
   .f span.v{flex:1;border-bottom:1.2px solid #000;font-weight:700;font-size:9.5pt;text-align:center;
-            min-height:.15in;line-height:.15in;overflow:hidden;white-space:nowrap}
+            min-height:.13in;line-height:.13in;overflow:hidden;white-space:nowrap}
   .note{margin-left:.55in;font-size:6pt;margin-top:.01in}
 
   @media print{
-    @page{size:4in 2in;margin:0}
     html,body{margin:0;padding:0;max-width:none}
     body>*:not(#labels){display:none!important}
     #labels{display:block}
   }
 </style>
+<style id="pgsize"></style>
 </head>
 <body>
 <h2>Stock Scanner</h2>
@@ -48,6 +49,8 @@
   <label>Apps Script web app URL</label><input id="url">
   <label>Secret key</label><input id="key" type="password">
   <label>Your name</label><input id="person">
+  <label>Label rotation (change if labels print sideways)</label>
+  <select id="rot" style="width:100%;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff"><option value="0">0° (normal)</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
   <div class="row"><button onclick="saveCfg()">Save</button></div>
 </details>
 
@@ -79,9 +82,10 @@ const BRAND = 'LIITTLE BOLD';   // change the brand text here
 const $ = id => document.getElementById(id);
 const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
 ['url','key','person'].forEach(k => $(k).value = get(k));
+$('rot').value = get('rot') || '0';
 if (!get('url')) $('cfg').open = true;
 function saveCfg() {
-  ['url','key','person'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
+  ['url','key','person','rot'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
   $('cfg').open = false; show('Saved', 'ok');
 }
 function show(t, c) { $('info').textContent = t; $('info').className = c || ''; }
@@ -98,11 +102,16 @@ function makeLabel(item) {
   const br = document.createElement('div'); br.className = 'brand'; br.textContent = BRAND;
   const bc = document.createElement('div'); bc.className = 'bc';
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  JsBarcode(svg, String(item.barcode), { format: 'CODE128', width: 2, height: 60, displayValue: true, fontSize: 18, fontOptions: 'bold', textMargin: 2, margin: 0 });
+  JsBarcode(svg, String(item.barcode), { format: 'CODE128', width: 2, height: 50, displayValue: true, fontSize: 18, fontOptions: 'bold', textMargin: 2, margin: 0 });
   const w = parseFloat(svg.getAttribute('width')), h = parseFloat(svg.getAttribute('height'));
   svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
   svg.removeAttribute('width'); svg.removeAttribute('height');
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  // fixed physical size: each bar unit = about 0.5 mm (4 dots at 203 dpi), never wider than 1.68 in
+  const k = Math.min(0.0197 / 2, 1.68 / w);
+  svg.style.width = (w * k).toFixed(3) + 'in';
+  svg.style.height = (h * k).toFixed(3) + 'in';
   bc.appendChild(svg);
   fr.append(br, bc);
   const field = (k, v) => {
@@ -122,14 +131,23 @@ function makeLabel(item) {
 }
 function printLabels(item, copies) {
   if (typeof JsBarcode === 'undefined') return show('Barcode library did not load. Check internet.', 'bad');
+  const rot = Number(get('rot')) || 0;
+  const sideways = (rot === 90 || rot === 270);
+  const pw = sideways ? 2 : 4, ph = sideways ? 4 : 2;
+  const tf = { 0: 'none', 90: 'translateX(2in) rotate(90deg)', 180: 'translate(4in,2in) rotate(180deg)', 270: 'translateY(4in) rotate(-90deg)' }[rot] || 'none';
+  $('pgsize').textContent = '@page{size:' + pw + 'in ' + ph + 'in;margin:0}';
   const box = $('labels'); box.innerHTML = '';
   copies = Math.max(1, Math.min(200, Number(copies) || 1));
   for (let i = 0; i < copies; i += 2) {
+    const pg = document.createElement('div'); pg.className = 'pg';
+    pg.style.width = pw + 'in'; pg.style.height = ph + 'in';
     const sheet = document.createElement('div'); sheet.className = 'sheet';
+    sheet.style.transform = tf;
     sheet.appendChild(makeLabel(item));
     if (i + 1 < copies) sheet.appendChild(makeLabel(item));
     else { const e = document.createElement('div'); e.className = 'lbl empty'; sheet.appendChild(e); }
-    box.appendChild(sheet);
+    pg.appendChild(sheet);
+    box.appendChild(pg);
   }
   setTimeout(() => window.print(), 400);
 }
