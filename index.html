@@ -58,7 +58,20 @@
   <label>MRP (incl. taxes) ₹</label><input id="nMrp" type="number" inputmode="decimal" min="0">
   <label>Opening stock (qty)</label><input id="nQty" type="number" inputmode="numeric" min="0" value="0">
   <label>Low-stock alert at (optional)</label><input id="nMin" type="number" inputmode="numeric" min="0" value="0">
-  <label>Number of labels to print</label>
+  <label>Number of labels to print</label><input id="nLabels" type="number" inputmode="numeric" min="1" value="2">
+  <div class="row"><button class="blue" onclick="createItem()">Save item &amp; print label</button></div>
+</details>
+
+<div class="row"><button onclick="startCam()">📷 Scan with camera</button></div>
+<div class="row"><button onclick="$('photo').click()">🖼 Photo of barcode</button></div>
+<input id="photo" type="file" accept="image/*" capture="environment" style="display:none" onchange="photoScan(event)">
+<div id="reader"></div>
+<label>Barcode</label><input id="code" inputmode="numeric" autocomplete="off">
+<label>Quantity</label><input id="qty" type="number" value="1" min="1">
+<div class="row"><button id="inBtn" onclick="go('IN')">IN +</button><button id="outBtn" onclick="go('OUT')">OUT &minus;</button></div>
+<div class="row"><button class="blue" onclick="reprint()">🖨 Reprint label (uses Quantity as number of labels)</button></div>
+<div id="info">Scan a barcode to begin.</div>
+<div id="labels"></div>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
 <script>
