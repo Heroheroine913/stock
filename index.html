@@ -51,6 +51,8 @@
   <label>Your name</label><input id="person">
   <label>Label rotation (change if labels print sideways)</label>
   <select id="rot" style="width:100%;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff"><option value="0">0° (normal)</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+  <label>Move print right (+) / left (-) in mm</label><input id="offx" type="number" step="0.5" inputmode="decimal">
+  <label>Move print down (+) / up (-) in mm</label><input id="offy" type="number" step="0.5" inputmode="decimal">
   <div class="row"><button onclick="saveCfg()">Save</button></div>
 </details>
 
@@ -83,9 +85,11 @@ const $ = id => document.getElementById(id);
 const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
 ['url','key','person'].forEach(k => $(k).value = get(k));
 $('rot').value = get('rot') || '0';
+$('offx').value = get('offx') || '0';
+$('offy').value = get('offy') || '0';
 if (!get('url')) $('cfg').open = true;
 function saveCfg() {
-  ['url','key','person','rot'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
+  ['url','key','person','rot','offx','offy'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
   $('cfg').open = false; show('Saved', 'ok');
 }
 function show(t, c) { $('info').textContent = t; $('info').className = c || ''; }
@@ -142,7 +146,7 @@ function printLabels(item, copies) {
     const pg = document.createElement('div'); pg.className = 'pg';
     pg.style.width = pw + 'in'; pg.style.height = ph + 'in';
     const sheet = document.createElement('div'); sheet.className = 'sheet';
-    sheet.style.transform = tf;
+    sheet.style.transform = 'translate(' + (Number(get('offx')) || 0) + 'mm,' + (Number(get('offy')) || 0) + 'mm) ' + (tf === 'none' ? '' : tf);
     sheet.appendChild(makeLabel(item));
     if (i + 1 < copies) sheet.appendChild(makeLabel(item));
     else { const e = document.createElement('div'); e.className = 'lbl empty'; sheet.appendChild(e); }
