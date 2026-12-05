@@ -194,18 +194,18 @@ async function loadAll() {
   let n = 10000001, miss = 0, found = 0;
   show('Loading saved items...');
   try {
-    while (miss < 15 && n < 10005000) {
+    while ((found ? miss < 15 : n < 10000200) && n < 10005000) {
       const batch = [];
-      for (let i = 0; i < 5; i++) batch.push(n + i);
+      for (let i = 0; i < 8; i++) batch.push(n + i);
       const res = await Promise.all(batch.map(b => api({ action: 'lookup', barcode: String(b) }).catch(() => ({ ok: false }))));
       res.forEach((r, i) => {
         if (r && r.ok && r.style) { remember({ barcode: String(batch[i]), style: r.style, size: r.size, color: r.color, mrp: r.mrp }); found++; miss = 0; }
         else miss++;
       });
-      n += 5;
-      show('Loading saved items... ' + found + ' found');
+      n += 8;
+      show('Loading saved items... checked up to ' + (n - 1) + ', ' + found + ' found');
     }
-    show(found + ' saved items loaded. Now type an article name in Find a saved item.', 'ok');
+    show(found ? found + ' saved items loaded. Now type an article name in Find a saved item.' : 'No items found. Check the URL and secret key in Settings, and that your barcodes start with 100000..', found ? 'ok' : 'bad');
   } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
 }
 refreshLists();
