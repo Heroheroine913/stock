@@ -20,7 +20,7 @@
   /* ---------- label sheet (screen: hidden) ---------- */
   #labels{display:none}
   .pg{position:relative;overflow:hidden;page-break-after:always;break-after:page}
-  .sheet{position:absolute;left:0;top:0;width:4in;height:2in;display:flex;transform-origin:0 0}
+  .sheet{position:absolute;left:0;top:0;width:4in;height:6in;display:flex;flex-wrap:wrap;align-content:flex-start;transform-origin:0 0}
   .lbl{width:2in;height:2in;box-sizing:border-box;padding:.05in;font-family:Arial,Helvetica,sans-serif;color:#000}
   .lbl.empty{visibility:hidden}
   .frame{width:100%;height:100%;box-sizing:border-box;border:2.5px solid #000;border-radius:.1in;
@@ -57,13 +57,14 @@
 </details>
 
 <details id="addBox"><summary>➕ Add new item + print label</summary>
-  <label>Style / item name (printed as ARTICLE)</label><input id="nStyle" autocomplete="off">
-  <label>Size</label><input id="nSize" autocomplete="off">
-  <label>Color</label><input id="nColor" autocomplete="off">
+  <label>Style / item name (printed as ARTICLE)</label><input id="nStyle" list="dlStyle" autocomplete="off" onchange="fillFromStyle()">
+  <label>Size</label><input id="nSize" list="dlSize" autocomplete="off">
+  <label>Color</label><input id="nColor" list="dlColor" autocomplete="off">
   <label>MRP (incl. taxes) ₹</label><input id="nMrp" type="number" inputmode="decimal" min="0">
   <label>Opening stock (qty)</label><input id="nQty" type="number" inputmode="numeric" min="0" value="0">
   <label>Low-stock alert at (optional)</label><input id="nMin" type="number" inputmode="numeric" min="0" value="0">
   <label>Number of labels to print</label><input id="nLabels" type="number" inputmode="numeric" min="1" value="2">
+  <datalist id="dlStyle"></datalist><datalist id="dlSize"></datalist><datalist id="dlColor"></datalist><datalist id="dlFind"></datalist>
   <div class="row"><button class="blue" onclick="createItem()">Save item &amp; print label</button></div>
 </details>
 
@@ -71,6 +72,7 @@
 <div class="row"><button onclick="$('photo').click()">🖼 Photo of barcode</button></div>
 <input id="photo" type="file" accept="image/*" capture="environment" style="display:none" onchange="photoScan(event)">
 <div id="reader"></div>
+<label>Find a saved item (type article name, then pick)</label><input id="find" list="dlFind" autocomplete="off" placeholder="e.g. SJ GREEN" oninput="pickFound()">
 <label>Barcode</label><input id="code" inputmode="numeric" autocomplete="off">
 <label>Quantity</label><input id="qty" type="number" value="1" min="1">
 <div class="row"><button id="inBtn" onclick="go('IN')">IN +</button><button id="outBtn" onclick="go('OUT')">OUT &minus;</button></div>
@@ -135,26 +137,58 @@ function makeLabel(item) {
 }
 function printLabels(item, copies) {
   if (typeof JsBarcode === 'undefined') return show('Barcode library did not load. Check internet.', 'bad');
-  const rot = Number(get('rot')) || 0;
-  const sideways = (rot === 90 || rot === 270);
-  const pw = sideways ? 2 : 4, ph = sideways ? 4 : 2;
-  const tf = { 0: 'none', 90: 'translateX(2in) rotate(90deg)', 180: 'translate(4in,2in) rotate(180deg)', 270: 'translateY(4in) rotate(-90deg)' }[rot] || 'none';
-  $('pgsize').textContent = '@page{size:' + pw + 'in ' + ph + 'in;margin:0}';
+  /* 4in x 6in page, 6 labels per page (2 across x 3 rows), same as the PDF that printed correctly */
+  $('pgsize').textContent = '@page{size:4in 6in;margin:0}';
   const box = $('labels'); box.innerHTML = '';
-  copies = Math.max(1, Math.min(200, Number(copies) || 1));
-  for (let i = 0; i < copies; i += 2) {
+  copies = Math.max(1, Math.min(300, Number(copies) || 1));
+  for (let i = 0; i < copies; i += 6) {
     const pg = document.createElement('div'); pg.className = 'pg';
-    pg.style.width = pw + 'in'; pg.style.height = ph + 'in';
+    pg.style.width = '4in'; pg.style.height = '6in';
     const sheet = document.createElement('div'); sheet.className = 'sheet';
-    sheet.style.transform = 'translate(' + (Number(get('offx')) || 0) + 'mm,' + (Number(get('offy')) || 0) + 'mm) ' + (tf === 'none' ? '' : tf);
-    sheet.appendChild(makeLabel(item));
-    if (i + 1 < copies) sheet.appendChild(makeLabel(item));
-    else { const e = document.createElement('div'); e.className = 'lbl empty'; sheet.appendChild(e); }
+    sheet.style.transform = 'translate(' + (Number(get('offx')) || 0) + 'mm,' + (Number(get('offy')) || 0) + 'mm)';
+    for (let j = i; j < Math.min(i + 6, copies); j++) sheet.appendChild(makeLabel(item));
     pg.appendChild(sheet);
     box.appendChild(pg);
   }
   setTimeout(() => window.print(), 400);
 }
+
+/* ---------- remembered items (saved on this device) ---------- */
+function memItems() { try { return JSON.parse(localStorage.getItem('items') || '{}'); } catch (e) { return {}; } }
+function remember(it) {
+  if (!it || !it.barcode || !it.style) return;
+  const all = memItems();
+  all[String(it.barcode)] = { style: it.style, size: it.size || '', color: it.color || '', mrp: it.mrp || '' };
+  try { localStorage.setItem('items', JSON.stringify(all)); } catch (e) {}
+  refreshLists();
+}
+function fillList(id, vals) {
+  const dl = $(id); dl.innerHTML = '';
+  [...new Set(vals.filter(Boolean))].sort().forEach(v => { const o = document.createElement('option'); o.value = v; dl.appendChild(o); });
+}
+function refreshLists() {
+  const all = memItems(), arr = Object.keys(all).map(k => all[k]);
+  fillList('dlStyle', arr.map(x => x.style));
+  fillList('dlColor', arr.map(x => x.color));
+  fillList('dlSize', ['S','M','L','XL','XXL','3XL'].concat(arr.map(x => x.size)));
+  const dl = $('dlFind'); dl.innerHTML = '';
+  Object.keys(all).sort().forEach(k => {
+    const x = all[k], o = document.createElement('option');
+    o.value = x.style + ' | ' + x.size + ' | ' + x.color + ' | ' + k; dl.appendChild(o);
+  });
+}
+function fillFromStyle() {
+  const st = $('nStyle').value.trim().toLowerCase(), all = memItems();
+  const hit = Object.keys(all).sort().reverse().map(k => all[k]).find(x => x.style.toLowerCase() === st);
+  if (!hit) return;
+  if (!$('nMrp').value) $('nMrp').value = hit.mrp;
+  if (!$('nColor').value) $('nColor').value = hit.color;
+}
+function pickFound() {
+  const m = $('find').value.match(/\|\s*(\d{6,})\s*$/);
+  if (m) { $('code').value = m[1]; onCode(m[1]); }
+}
+refreshLists();
 
 async function createItem() {
   if (!get('person')) return show('Open Settings and enter your name', 'bad');
@@ -167,6 +201,7 @@ async function createItem() {
   try {
     const r = await api(body);
     if (!r.ok) return show(r.msg, 'bad');
+    remember({ barcode: r.barcode, style: r.style || body.style, size: r.size || body.size, color: r.color || body.color, mrp: r.mrp || body.mrp });
     show('Item created — barcode ' + r.barcode + ' — opening stock ' + r.stock, 'ok');
     printLabels(r, $('nLabels').value);
     ['nStyle','nSize','nColor','nMrp'].forEach(k => $(k).value = '');
@@ -191,6 +226,7 @@ async function onCode(txt) {
   $('code').value = txt;
   try {
     const r = await api({ action: 'lookup', barcode: txt });
+    if (r.ok) remember({ barcode: txt, style: r.style, size: r.size, color: r.color, mrp: r.mrp });
     show(r.ok ? r.style + ' / ' + r.size + ' / ' + r.color + ' — stock: ' + r.stock : r.msg, r.ok ? '' : 'bad');
   } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
 }
