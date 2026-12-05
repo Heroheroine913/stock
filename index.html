@@ -72,6 +72,7 @@
 <div class="row"><button onclick="$('photo').click()">🖼 Photo of barcode</button></div>
 <input id="photo" type="file" accept="image/*" capture="environment" style="display:none" onchange="photoScan(event)">
 <div id="reader"></div>
+<div class="row"><button onclick="loadAll()">⬇ Load all saved items from sheet</button></div>
 <label>Find a saved item (type article name, then pick)</label><input id="find" list="dlFind" autocomplete="off" placeholder="e.g. SJ GREEN" oninput="pickFound()">
 <label>Barcode</label><input id="code" inputmode="numeric" autocomplete="off">
 <label>Quantity</label><input id="qty" type="number" value="1" min="1">
@@ -187,6 +188,25 @@ function fillFromStyle() {
 function pickFound() {
   const m = $('find').value.match(/\|\s*(\d{6,})\s*$/);
   if (m) { $('code').value = m[1]; onCode(m[1]); }
+}
+async function loadAll() {
+  if (!get('url')) return show('Open Settings and enter the web app URL first', 'bad');
+  let n = 10000001, miss = 0, found = 0;
+  show('Loading saved items...');
+  try {
+    while (miss < 15 && n < 10005000) {
+      const batch = [];
+      for (let i = 0; i < 5; i++) batch.push(n + i);
+      const res = await Promise.all(batch.map(b => api({ action: 'lookup', barcode: String(b) }).catch(() => ({ ok: false }))));
+      res.forEach((r, i) => {
+        if (r && r.ok && r.style) { remember({ barcode: String(batch[i]), style: r.style, size: r.size, color: r.color, mrp: r.mrp }); found++; miss = 0; }
+        else miss++;
+      });
+      n += 5;
+      show('Loading saved items... ' + found + ' found');
+    }
+    show(found + ' saved items loaded. Now type an article name in Find a saved item.', 'ok');
+  } catch (e) { show('Network error. Check URL in Settings.', 'bad'); }
 }
 refreshLists();
 
