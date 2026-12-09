@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Daily stock report</title>
+<style>
+  :root{
+    --bg:#f6f5f2; --card:#ffffff; --ink:#1c1f23; --mute:#6b7280; --line:#e3e1db;
+    --in:#12805c; --out:#b4412c; --accent:#1f4e79;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#15171a; --card:#1f2226; --ink:#eceae4; --mute:#9aa0a8; --line:#33373d;
+           --in:#4cc79b; --out:#f08a74; --accent:#7db3e8; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:14px;max-width:1100px;margin-inline:auto}
+  h1{font-size:20px;margin:4px 0 12px}
+  h2{font-size:16px;margin:22px 0 8px}
+  .bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input,button{font:inherit;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+  button{background:var(--accent);color:#fff;border:0;font-weight:600}
+  button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
+  .sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}
+  .sum div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center}
+  .sum b{display:block;font-size:24px}
+  .in{color:var(--in)} .out{color:var(--out)}
+  .wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
+  table{border-collapse:collapse;width:100%;font-size:14px;white-space:nowrap}
+  th,td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:left}
+  th{background:var(--bg);font-weight:600;position:sticky;top:0}
+  td.n,th.n{text-align:right}
+  tr:last-child td{border-bottom:0}
+  tfoot td{font-weight:700;background:var(--bg)}
+  .t{color:var(--mute)}
+  #msg{color:var(--out);margin:10px 0}
+  details{margin-top:14px}
+  summary{cursor:pointer;color:var(--mute)}
+  .settings{display:grid;gap:8px;margin-top:8px}
+  .empty{color:var(--mute);padding:16px 0}
+</style>
+</head>
+<body>
+<h1>Daily stock report</h1>
+
+<div class="bar">
+  <input type="date" id="date">
+  <button id="load">Show report</button>
+  <button class="ghost" id="csv">Download CSV</button>
+</div>
+<div id="msg"></div>
+
+<div id="out"></div>
+
+<details id="set">
+  <summary>Settings</summary>
+  <div class="settings">
+    <input id="url" placeholder="Web app URL (ends with /exec)">
+    <input id="key" placeholder="Secret word">
+    <button id="save" class="ghost">Save settings</button>
+  </div>
+</details>
+
+<script>
+const $ = id => document.getElementById(id);
+let last = null;
+
+function store(k, v){ try{ if(v===undefined) return localStorage.getItem(k)||''; localStorage.setItem(k,v);}catch(e){return ''} }
+function today(){ const d=new Date(); d.setMinutes(d.getMinutes()-d.getTimezoneOffset()); return d.toISOString().slice(0,10); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+$('date').value = today();
+$('url').value = store('rep_url');
+$('key').value = store('rep_key');
+if(!$('url').value) $('set').open = true;
+
+$('save').onclick = () => { store('rep_url',$('url').value.trim()); store('rep_key',$('key').value.trim()); $('msg').textContent=''; $('set').open=false; };
+
+async function load(){
+  const url = store('rep_url'), key = store('rep_key');
+  if(!url || !key){ $('msg').textContent='Open Settings and enter the web app URL and secret word.'; $('set').open=true; return; }
+  $('msg').textContent='Loading...'; $('out').innerHTML='';
+  try{
+    const r = await fetch(url + '?action=report&date=' + encodeURIComponent($('date').value) + '&key=' + encodeURIComponent(key));
+    const d = await r.json();
+    if(!d.ok){ $('msg').textContent = d.msg || 'Could not load the report.'; return; }
+    last = d; $('msg').textContent=''; render(d);
+  }catch(e){ $('msg').textContent='Could not reach the stock app. Check the URL in Settings and your internet.'; }
+}
+
+function render(d){
+  let h = `<div class="sum">
+    <div><b>${d.totals.articles}</b>Articles</div>
+    <div><b class="in">${d.totals.in}</b>IN</div>
+    <div><b class="out">${d.totals.out}</b>OUT</div></div>`;
+
+  h += '<h2>By article</h2>';
+  if(!d.rows.length){ h += '<div class="empty">No stock movement on this date.</div>'; }
+  else {
+    let oi=0, ii=0, oo=0, cc=0;
+    h += '<div class="wrap"><table><thead><tr><th>#</th><th>Article</th><th>Size</th><th>Colour</th><th>Barcode</th><th class="n">MRP</th><th class="n">Opening</th><th class="n">IN</th><th class="n">OUT</th><th class="n">Closing</th></tr></thead><tbody>';
+    d.rows.forEach((r,i)=>{
+      oi+=Number(r.opening)||0; ii+=r.in; oo+=r.out; cc+=Number(r.closing)||0;
+      h += `<tr><td class="t">${i+1}</td><td>${esc(r.style)}</td><td>${esc(r.size)}</td><td>${esc(r.color)}</td><td>${esc(r.barcode)}</td><td class="n">${esc(r.mrp)}</td><td class="n">${r.opening}</td><td class="n in">${r.in}</td><td class="n out">${r.out}</td><td class="n"><b>${r.closing}</b></td></tr>`;
+    });
+    h += `</tbody><tfoot><tr><td colspan="6">Total</td><td class="n">${oi}</td><td class="n in">${ii}</td><td class="n out">${oo}</td><td class="n">${cc}</td></tr></tfoot></table></div>`;
+  }
+
+  h += '<h2>Every movement</h2>';
+  if(!d.moves.length){ h += '<div class="empty">Nothing scanned.</div>'; }
+  else {
+    h += '<div class="wrap"><table><thead><tr><th>Time</th><th>Article</th><th>Size</th><th>Colour</th><th>Barcode</th><th>Type</th><th class="n">Qty</th><th class="n">Stock after</th><th>Scanned by</th></tr></thead><tbody>';
+    d.moves.forEach(m=>{
+      h += `<tr><td>${esc(m.time)}</td><td>${esc(m.style)}</td><td>${esc(m.size)}</td><td>${esc(m.color)}</td><td>${esc(m.barcode)}</td><td class="${m.type==='IN'?'in':'out'}"><b>${esc(m.type)}</b></td><td class="n">${m.qty}</td><td class="n">${m.after}</td><td>${esc(m.person)}</td></tr>`;
+    });
+    h += '</tbody></table></div>';
+  }
+  $('out').innerHTML = h;
+}
+
+$('load').onclick = load;
+
+$('csv').onclick = () => {
+  if(!last){ $('msg').textContent='Show a report first.'; return; }
+  const q = v => '"' + String(v==null?'':v).replace(/"/g,'""') + '"';
+  const lines = [['Barcode','Style','Size','Color','MRP','Opening','IN','OUT','Closing','Current stock'].map(q).join(',')];
+  last.rows.forEach(r=>lines.push([r.barcode,r.style,r.size,r.color,r.mrp,r.opening,r.in,r.out,r.closing,r.currentStock].map(q).join(',')));
+  lines.push('');
+  lines.push(['Time','Person','Barcode','Type','Qty','Stock after','Style','Size','Color'].map(q).join(','));
+  last.moves.forEach(m=>lines.push([m.time,m.person,m.barcode,m.type,m.qty,m.after,m.style,m.size,m.color].map(q).join(',')));
+  const blob = new Blob([lines.join('\n')], {type:'text/csv'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'stock-report-' + last.date + '.csv'; a.click();
+};
+
+if(store('rep_url') && store('rep_key')) load();
+</script>
+</body>
+</html>
