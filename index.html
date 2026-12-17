@@ -54,6 +54,8 @@
   <select id="rot" style="width:100%;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff"><option value="0">0° (normal)</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
   <label>Move print right (+) / left (-) in mm</label><input id="offx" type="number" step="0.5" inputmode="decimal">
   <label>Move print down (+) / up (-) in mm</label><input id="offy" type="number" step="0.5" inputmode="decimal">
+  <label>Label printing method</label>
+  <select id="pm" style="width:100%;font-size:18px;padding:12px;border:1px solid #bbb;border-radius:8px;background:#fff"><option value="pdf">Phone: make PDF for label printer app</option><option value="browser">Computer: browser print</option></select>
   <label style="display:flex;align-items:center;gap:10px;font-size:15px;color:#000"><input id="auto" type="checkbox" style="width:auto"> Save automatically after a voice command</label>
   <div class="row"><button onclick="saveCfg()">Save</button></div>
 </details>
@@ -85,9 +87,11 @@
 <div class="row"><button id="inBtn" onclick="go('IN')">IN +</button><button id="outBtn" onclick="go('OUT')">OUT &minus;</button></div>
 <div class="row"><button class="blue" onclick="reprint()">🖨 Reprint label (uses Quantity as number of labels)</button></div>
 <div id="info">Scan a barcode to begin.</div>
+<div id="pdfBox" style="display:none"><div class="row"><button class="mic" onclick="sendPdf()">📄 Send label PDF to printer app</button></div><div class="row"><button onclick="savePdf()">⬇ Save label PDF</button></div></div>
 <div id="labels"></div>
 <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
 <script>
 const BRAND = 'LIITTLE BOLD';   // change the brand text here
 const $ = id => document.getElementById(id);
@@ -97,9 +101,10 @@ $('rot').value = get('rot') || '0';
 $('offx').value = get('offx') || '0';
 $('offy').value = get('offy') || '0';
 $('auto').checked = get('auto') === '1';
+$('pm').value = get('pm') || 'pdf';
 if (!get('url')) $('cfg').open = true;
 function saveCfg() {
-  ['url','key','person','rot','offx','offy'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
+  ['url','key','person','rot','offx','offy','pm'].forEach(k => { try { localStorage.setItem(k, $(k).value.trim()); } catch (e) {} });
   try { localStorage.setItem('auto', $('auto').checked ? '1' : ''); } catch (e) {}
   $('cfg').open = false; show('Saved', 'ok');
 }
@@ -145,6 +150,7 @@ function makeLabel(item) {
   return d;
 }
 function printLabels(item, copies) {
+  if (get('pm') !== 'browser') return pdfLabels(item, copies);
   if (typeof JsBarcode === 'undefined') return show('Barcode library did not load. Check internet.', 'bad');
   /* 4in x 6in page, 6 labels per page (2 across x 3 rows), same as the PDF that printed correctly */
   $('pgsize').textContent = '@page{size:4in 6in;margin:0}';
@@ -161,6 +167,71 @@ function printLabels(item, copies) {
   }
   setTimeout(() => window.print(), 400);
 }
+
+/* ---------- phone printing: PDF with page exactly 104.1 x 101.6 mm, 4 labels (2 x 2) per page ---------- */
+const PW = 104.1, PH = 101.6, CELL = 50.8;
+function bcModules(code) {
+  const cv = document.createElement('canvas');
+  JsBarcode(cv, String(code), { format: 'CODE128', width: 1, height: 1, displayValue: false, margin: 0 });
+  const w = cv.width, d = cv.getContext('2d').getImageData(0, 0, w, 1).data, bars = [];
+  let st = -1;
+  for (let i = 0; i <= w; i++) {
+    const dark = i < w && d[i * 4 + 3] > 0 && d[i * 4] < 128;
+    if (dark && st < 0) st = i;
+    if (!dark && st >= 0) { bars.push([st, i - st]); st = -1; }
+  }
+  return { w, bars };
+}
+function pdfLabel(doc, it, cx, cy) {
+  const pad = 1.27, fx = cx + pad, fy = cy + pad, fw = 48.26, fh = 48.26, mid = fx + fw / 2;
+  doc.setDrawColor(0); doc.setFillColor(0); doc.setTextColor(0);
+  doc.setLineWidth(0.56); doc.roundedRect(fx, fy, fw, fh, 2.54, 2.54, 'S');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(12);
+  doc.text(BRAND, mid, fy + 4.83, { align: 'center' });
+  doc.setLineWidth(0.35); doc.line(fx + 1, fy + 6.35, fx + fw - 1, fy + 6.35);
+  const bm = bcModules(it.barcode), bt = fy + 8.13, bh = 10.67;
+  const mw = Math.min(0.494, 44 / bm.w), x0 = mid - (bm.w * mw) / 2;
+  bm.bars.forEach(b => doc.rect(x0 + b[0] * mw, bt, b[1] * mw, bh, 'F'));
+  doc.setFontSize(9); doc.text(String(it.barcode), mid, bt + bh + 3.3, { align: 'center' });
+  const r2 = bt + bh + 4.83;
+  doc.line(fx + 1, r2, fx + fw - 1, r2);
+  const lx = fx + 2.3;
+  const rows = ['ARTICLE : ' + (it.style || ''), 'SIZE : ' + (it.size || ''), 'COLOUR : ' + (it.color || ''), 'MRP : Rs. ' + (it.mrp || '')];
+  let y = r2 + 3.56;
+  rows.forEach(t => {
+    let fs = 9.5; doc.setFontSize(fs);
+    while (doc.getTextWidth(t) > 44 && fs > 5) { fs -= 0.5; doc.setFontSize(fs); }
+    doc.text(t, lx, y); y += 3.81;
+  });
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(6.5);
+  doc.text('(Incl. of all taxes)', lx + 11.43, y - 3.81 + 2.79);
+}
+function pdfLabels(item, copies) {
+  if (typeof JsBarcode === 'undefined' || !window.jspdf) return show('Barcode or PDF library did not load. Check internet.', 'bad');
+  copies = Math.max(1, Math.min(300, Number(copies) || 1));
+  const doc = new window.jspdf.jsPDF({ unit: 'mm', format: [PW, PH], orientation: 'landscape' });
+  const ox = (PW - 101.6) / 2 + (Number(get('offx')) || 0), oy = Number(get('offy')) || 0;
+  for (let i = 0; i < copies; i += 4) {
+    if (i > 0) doc.addPage([PW, PH], 'landscape');
+    for (let j = i; j < Math.min(i + 4, copies); j++) {
+      const k = j - i;
+      pdfLabel(doc, item, ox + (k % 2) * CELL, oy + Math.floor(k / 2) * CELL);
+    }
+  }
+  window.pendDoc = doc;
+  $('pdfBox').style.display = 'block';
+  $('info').textContent += ' — ' + copies + ' label(s) ready. Tap "Send label PDF to printer app".';
+}
+async function sendPdf() {
+  if (!window.pendDoc) return show('No label PDF yet', 'bad');
+  const file = new File([window.pendDoc.output('blob')], 'labels.pdf', { type: 'application/pdf' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'Labels' }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  window.pendDoc.save('labels.pdf');
+}
+function savePdf() { if (window.pendDoc) window.pendDoc.save('labels.pdf'); }
 
 /* ---------- remembered items (saved on this device) ---------- */
 function memItems() { try { return JSON.parse(localStorage.getItem('items') || '{}'); } catch (e) { return {}; } }
